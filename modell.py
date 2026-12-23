@@ -192,7 +192,8 @@ def trana_och_gissa(tr, te, nu, halv=300):
 
 
 # Delmodellernas vikt (A, B, C) per dygn framåt. Den linjära (C) är stark nära, trädmodellen A längre fram.
-VIKT = {2: (1, 1, 1), 3: (1, 1, 1), 4: (1, 1, 1), 5: (1, 1, 1), 6: (1, 1, 1), 7: (1, 1, 1)}
+# Valda på felen före 2026 och kontrollerade på 2026 (vikter.py).
+VIKT = {2: (.3, .2, .5), 3: (.4, .2, .4), 4: (.5, .2, .3), 5: (.6, .1, .3), 6: (.7, 0, .3), 7: (.7, 0, .3)}
 
 
 def vag(o, vikt=None):
