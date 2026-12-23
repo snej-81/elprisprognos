@@ -3,6 +3,7 @@
 Allt sparas i data/, som ligger i GitHubs cache och inte i repot. Saknas cachen byggs historiken upp på nytt.
 """
 import datetime as dt
+import http.client
 import json
 import pathlib
 import threading
@@ -37,12 +38,12 @@ PUNKTER = {
 }
 
 
-def get(url, forsok=8):
+def get(url, forsok=12):
     """JSON med lugna omförsök. Open-Meteos minut- och timgränser respekteras genom att vänta."""
-    vanta = 5
+    vanta = 3
     for i in range(forsok):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=90) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=45) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             txt = e.read()[:300].decode("utf8", "replace")
@@ -52,12 +53,13 @@ def get(url, forsok=8):
                 vanta = 900 if "ourly" in txt else 65
             elif e.code < 500:
                 raise RuntimeError(f"{e.code} {txt} {url[:160]}")
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError):
-            pass
+            print(f"  försök {i + 1}: {e.code} {txt[:90]!r}", flush=True)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, json.JSONDecodeError) as e:
+            print(f"  försök {i + 1}: {str(e)[:90]}", flush=True)
         if i == forsok - 1:
             raise RuntimeError(f"inget svar efter {forsok} försök: {url[:160]}")
         time.sleep(vanta)
-        vanta = min(vanta * 2, 120)
+        vanta = min(vanta * 2, 30)
 
 
 BAS = {"tidigare": "https://previous-runs-api.open-meteo.com/v1/forecast?", "nu": "https://api.open-meteo.com/v1/forecast?"}
