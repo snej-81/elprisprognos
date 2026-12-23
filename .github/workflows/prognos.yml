@@ -26,13 +26,13 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with:
           path: data
           key: data-${{ github.run_id }}
           restore-keys: data-
       - name: Hämta data
-        run: python hamta.py
+        run: python -u hamta.py
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
@@ -44,7 +44,7 @@ jobs:
       - name: Gör prognosen
         if: inputs.lage != 'test' && inputs.lage != 'hamta'
         run: python prognos.py
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: always()
         with:
           path: data

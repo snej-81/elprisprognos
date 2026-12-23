@@ -5,12 +5,13 @@ Allt sparas i data/, som ligger i GitHubs cache och inte i repot. Saknas cachen 
 import datetime as dt
 import json
 import pathlib
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent import futures
 
-import numpy as np
 import pandas as pd
 
 D = pathlib.Path("data")
@@ -59,53 +60,66 @@ def get(url, forsok=8):
         vanta = min(vanta * 2, 120)
 
 
+BAS = {"tidigare": "https://previous-runs-api.open-meteo.com/v1/forecast?", "nu": "https://api.open-meteo.com/v1/forecast?"}
+
+
+def _vader(tjanst, namn, vs, falt, **tid):
+    """En fråga för flera platser med samma variabler. falt(v) ger {kolumnändelse: fältnamn}."""
+    f = {k: x for v in vs for k, x in falt(v).items()}
+    r = get(BAS[tjanst] + urllib.parse.urlencode(dict(
+        latitude=",".join(str(PUNKTER[n][0]) for n in namn), longitude=",".join(str(PUNKTER[n][1]) for n in namn),
+        hourly=",".join(f.values()), wind_speed_unit="ms", timezone="UTC", **tid), safe=","))
+    r = r if isinstance(r, list) else [r]
+    return pd.concat([pd.DataFrame({f"{n}|{k}": h["hourly"][x] for k, x in f.items()}, index=pd.to_datetime(h["hourly"]["time"], utc=True), dtype="float32")
+                      for n, h in zip(namn, r)], axis=1)
+
+
+def _grupper(namn):
+    g = {}
+    for n in namn:
+        g.setdefault(PUNKTER[n][2], []).append(n)
+    return [(v[i:i + 9], k) for k, v in g.items() for i in range(0, len(v), 9)]
+
+
+TIDIGARE = lambda v: {f"{v}|{n}": f"{VAR[v]}_previous_day{n}" for n in range(1, 8)}
+
+
 def vader_historik():
-    """Prognoserna som de såg ut 1–7 dygn i förväg. Kolumner: punkt|variabel|dygn."""
-    fil = D / "vader.parquet"
-    gammal = pd.read_parquet(fil) if fil.exists() else None
+    """Prognoserna som de såg ut 1–7 dygn i förväg. Kolumner: punkt|variabel|dygn. En fil per plats, så att avbrott inte kostar något."""
+    (D / "vader").mkdir(exist_ok=True)
     idag = pd.Timestamp.now("UTC").normalize().tz_localize(None)
-    ny = {}
-    t0 = time.time()
-    try:
-        for namn, (la, lo, vs) in PUNKTER.items():
-            kol = [f"{namn}|{v}|{n}" for v in vs for n in range(1, 8)]
-            start = pd.Timestamp(START)
-            if gammal is not None and all(k in gammal for k in kol):
-                sista = gammal[kol].dropna().index.max()
-                start = sista.tz_localize(None).normalize() - pd.Timedelta(days=3)
-            hv = ",".join(f"{VAR[v]}_previous_day{n}" for v in vs for n in range(1, 8))
-            delar = []
-            while start <= idag:
-                slut = min(start + pd.Timedelta(days=180), idag)
-                r = get("https://previous-runs-api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(dict(
-                    latitude=la, longitude=lo, hourly=hv, start_date=f"{start:%Y-%m-%d}", end_date=f"{slut:%Y-%m-%d}", wind_speed_unit="ms", timezone="UTC"), safe=","))
-                h = r["hourly"]
-                delar.append(pd.DataFrame({f"{namn}|{v}|{n}": h[f"{VAR[v]}_previous_day{n}"] for v in vs for n in range(1, 8)},
-                                          index=pd.to_datetime(h["time"], utc=True), dtype="float32"))
-                start = slut + pd.Timedelta(days=1)
-                time.sleep(.6)
-            ny[namn] = pd.concat(delar)
-            if len(delar) > 1:
-                print(f"  {namn}: {len(ny[namn])} timmar, {time.time() - t0:.0f} s", flush=True)
-    finally:   # spara det som hunnit komma, även vid avbrott
-        if ny:
-            n = pd.concat(ny.values(), axis=1)
-            n = n[~n.index.duplicated(keep="last")]
-            ut = n if gammal is None else n.combine_first(gammal)
-            ut.sort_index().astype("float32").to_parquet(fil)
-    return pd.read_parquet(fil)
+    fil = lambda n: D / "vader" / f"{n}.parquet"
+    lock, t0 = threading.Lock(), time.time()
+
+    def bygg(n):
+        delar, start = [], pd.Timestamp(START)
+        while start <= idag:
+            slut = min(start + pd.Timedelta(days=180), idag)
+            delar.append(_vader("tidigare", [n], PUNKTER[n][2], TIDIGARE, start_date=f"{start:%Y-%m-%d}", end_date=f"{slut:%Y-%m-%d}"))
+            start = slut + pd.Timedelta(days=1)
+        pd.concat(delar).to_parquet(fil(n))
+        with lock:
+            print(f"  {n}: byggd, {time.time() - t0:.0f} s", flush=True)
+
+    saknas = [n for n in PUNKTER if not fil(n).exists()]
+    with futures.ThreadPoolExecutor(4) as ex:
+        list(ex.map(bygg, saknas))
+    finns = [n for n in PUNKTER if n not in saknas]
+    if finns:
+        sen = min(pd.read_parquet(fil(n)).dropna().index.max() for n in finns).tz_localize(None).normalize() - pd.Timedelta(days=2)
+        for grupp, vs in _grupper(finns):
+            ny = _vader("tidigare", grupp, vs, TIDIGARE, start_date=f"{sen:%Y-%m-%d}", end_date=f"{idag:%Y-%m-%d}")
+            for n in grupp:
+                k = [c for c in ny if c.startswith(n + "|")]
+                ny[k].combine_first(pd.read_parquet(fil(n))).astype("float32").to_parquet(fil(n))
+    ut = pd.concat([pd.read_parquet(fil(n)) for n in PUNKTER], axis=1).sort_index()
+    ut.to_parquet(D / "vader.parquet")
+    return ut
 
 
 def vader_nu():
     """Senaste prognosen, 9 dygn framåt. Kolumner: punkt|variabel."""
-    ut = []
-    for namn, (la, lo, vs) in PUNKTER.items():
-        r = get("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(dict(
-            latitude=la, longitude=lo, hourly=",".join(VAR[v] for v in vs), forecast_days=10, past_days=1, wind_speed_unit="ms", timezone="UTC"), safe=","))
-        h = r["hourly"]
-        ut.append(pd.DataFrame({f"{namn}|{v}": h[VAR[v]] for v in vs}, index=pd.to_datetime(h["time"], utc=True), dtype="float32"))
-        time.sleep(.2)
-    n = pd.concat(ut, axis=1)
+    n = pd.concat([_vader("nu", g, vs, lambda v: {v: VAR[v]}, forecast_days=10, past_days=1) for g, vs in _grupper(PUNKTER)], axis=1)
     n.to_parquet(D / "vader_nu.parquet")
     return n
 
@@ -151,7 +165,7 @@ def priser():
         d += pd.Timedelta(days=1)
         time.sleep(.12)
     if nya:
-        p = pd.concat([p, pd.DataFrame({"SE2ny": pd.Series(nya)})], axis=1)
+        p = pd.concat([p, pd.DataFrame({"SE2ny": pd.Series(nya)})], axis=1, sort=True)
         p["SE2"] = p["SE2ny"].combine_first(p["SE2"]) if "SE2" in p else p["SE2ny"]
         p = p.drop(columns="SE2ny")
     for k in (1, 0):
@@ -171,8 +185,9 @@ def priser():
 if __name__ == "__main__":
     D.mkdir(exist_ok=True)
     p = priser()
+    t = time.time()
     print("priser", p.shape, p.index.min(), "–", p.index.max(), "saknas:", p.isna().sum().to_dict())
     n = vader_nu()
-    print("prognos nu", n.shape, n.index.max(), "saknas:", int(n.isna().sum().sum()))
+    print("prognos nu", n.shape, n.index.max(), "saknas:", int(n.isna().sum().sum()), f"{time.time() - t:.0f} s", flush=True)
     w = vader_historik()
     print("väderhistorik", w.shape, w.index.min(), "–", w.index.max(), "saknas:", round(float(w.isna().mean().mean()), 4))
