@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "prognos, test (bakåttest) eller hamta"
+        description: "prognos, test (bakåttest), vikter eller hamta"
         default: prognos
 permissions:
   contents: write
@@ -32,17 +32,21 @@ jobs:
           key: data-${{ github.run_id }}
           restore-keys: data-
       - name: Hämta data
+        if: inputs.lage != 'vikter'
         run: python -u hamta.py
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
+      - name: Prova vikter
+        if: inputs.lage == 'vikter'
+        run: python vikter.py
       - name: Hämta tidigare logg
-        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: |
           mkdir -p ut
           if git fetch -q --depth 1 origin prognos; then git show FETCH_HEAD:logg.csv > ut/logg.csv; fi
       - name: Gör prognosen
-        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: python prognos.py
       - uses: actions/cache/save@v5
         if: always()
@@ -50,7 +54,7 @@ jobs:
           path: data
           key: data-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Lägg ut resultatet i grenen prognos
-        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: |
           git config user.name "elprisprognos"
           git config user.email "elprisprognos@users.noreply.github.com"

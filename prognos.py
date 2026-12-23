@@ -22,6 +22,7 @@ def oos_uppdaterad(X):
         if (X.D.max() - sen).days >= 14:
             o = pd.concat([o, m.bakattest(X, sen)], ignore_index=True)
         o = o.drop(columns="y").merge(X[["D", "T", "h", "y"]], on=["D", "T", "h"], how="left")   # nya utfall
+    o["M"] = m.vag(o)
     o.to_parquet(fil)
     return o
 

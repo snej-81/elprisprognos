@@ -187,8 +187,17 @@ def trana_och_gissa(tr, te, nu, halv=300):
     c = te.h7 + te.s * c
     o = te[["D", "T", "L", "h", "y", "h1", "h7", "fv", "lvl7", "lvl14", "s"]].copy()
     o["A"], o["B"], o["C"] = a, np.maximum(b, -5), np.maximum(c, 0)
-    o["M"] = o[["A", "B", "C"]].mean(axis=1)
+    o["M"] = vag(o)
     return o
+
+
+# Delmodellernas vikt (A, B, C) per dygn framåt. Den linjära (C) är stark nära, trädmodellen A längre fram.
+VIKT = {2: (1, 1, 1), 3: (1, 1, 1), 4: (1, 1, 1), 5: (1, 1, 1), 6: (1, 1, 1), 7: (1, 1, 1)}
+
+
+def vag(o, vikt=None):
+    w = np.array([(vikt or VIKT)[int(L)] for L in o.L], "float64")
+    return (o[["A", "B", "C"]].to_numpy("float64") * w).sum(axis=1) / w.sum(axis=1)
 
 
 def band(oos, te, andel=.8, dygn=240):
