@@ -1,0 +1,16 @@
+name: Elprisprognos
+on:
+  workflow_dispatch:
+    inputs:
+      lage:
+        description: "prov = testa källorna"
+        default: prov
+permissions:
+  contents: read
+jobs:
+  kor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 prov.py
