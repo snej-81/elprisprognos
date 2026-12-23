@@ -1,0 +1,20 @@
+"""Bakåttest: hur bra hade prognosen varit? Resultatet sparas och används till osäkerhetsbandet."""
+import sys, time
+import numpy as np, pandas as pd
+import modell as m
+t = time.time()
+d = m.Data(); X = d.rader(); print("tabell", X.shape, X.D.min().date(), "–", X.D.max().date(), "priser t.o.m.", d.sista.date(), f"{time.time()-t:.0f} s", flush=True)
+start = sys.argv[1] if len(sys.argv) > 1 else "2025-06-01"
+o = m.bakattest(X, start); o.to_parquet(m.DATA / "oos.parquet")
+pd.set_option("display.width", 200)
+for namn, q in (("allt", o), ("fr.o.m. 15 okt 2025 (som testmodellen)", o[o.D > "2025-10-15"]), ("nov–dec 2026", o[o["T"] >= "2026-11-01"])):
+    print("==", namn); print(m.betyg(q, ["A", "B", "C", "M"]).to_string()); print("billigaste dygnet: exakt, bland de två:", *m.dygnsval(q))
+# bandets träffsäkerhet, månad för månad med bara tidigare fel
+r = []
+for a in pd.date_range("2026-01-01", o["T"].max(), freq="MS"):
+    f, s = o[o["T"] < a], o[(o.D >= a) & (o.D < a + pd.offsets.MonthBegin(1)) & o.y.notna()].copy()
+    if len(s):
+        s["lo"], s["hi"] = m.band(f, s); r.append(s)
+r = pd.concat(r); r["i"] = (r.y >= r.lo) & (r.y <= r.hi); r["b"] = (r.hi - r.lo) * 1.11
+print("== band 80 %: andel inom, bredd öre"); print(r.groupby("L")[["i", "b"]].mean().round(2).T.to_string()); print(r.groupby(r["T"].dt.strftime("%Y-%m")).i.mean().round(2).to_dict())
+print(f"klart på {time.time()-t:.0f} s")

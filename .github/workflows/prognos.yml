@@ -1,5 +1,10 @@
 name: Elprisprognos
 on:
+  schedule:            # UTC. Dagens priser kommer strax före kl 13 svensk tid
+    - cron: "23 4 * * *"
+    - cron: "23 12 * * *"
+    - cron: "23 14 * * *"
+    - cron: "23 18 * * *"
   workflow_dispatch:
     inputs:
       lage:
@@ -28,8 +33,29 @@ jobs:
           restore-keys: data-
       - name: Hämta data
         run: python hamta.py
+      - name: Bakåttest
+        if: inputs.lage == 'test'
+        run: python testa.py
+      - name: Hämta tidigare logg
+        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        run: |
+          mkdir -p ut
+          if git fetch -q --depth 1 origin prognos; then git show FETCH_HEAD:logg.csv > ut/logg.csv; fi
+      - name: Gör prognosen
+        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        run: python prognos.py
       - uses: actions/cache/save@v4
         if: always()
         with:
           path: data
           key: data-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Lägg ut resultatet i grenen prognos
+        if: inputs.lage != 'test' && inputs.lage != 'hamta'
+        run: |
+          git config user.name "elprisprognos"
+          git config user.email "elprisprognos@users.noreply.github.com"
+          cp -r ut /tmp/ut
+          if git fetch -q --depth 1 origin prognos; then git checkout -q -f -B prognos FETCH_HEAD; else git checkout -q --orphan prognos; git rm -rfq .; fi
+          cp /tmp/ut/prognos.json /tmp/ut/logg.csv .
+          git add prognos.json logg.csv
+          git commit -qm "Prognos $(date -u +%Y-%m-%dT%H:%MZ)" && git push -q origin prognos
