@@ -72,10 +72,10 @@ def main():
         logg = pd.concat([logg, ny.astype({"L": int, "h": int})], ignore_index=True)
         logg.to_csv(lf, index=False, date_format="%Y-%m-%d")
 
-    # facit för de senaste 14 dygnen med kända priser: skarpa prognoser när de räcker till, annars bakåttestet
+    # facit för de senaste 30 dygnen med kända priser: skarpa prognoser när de räcker till, annars bakåttestet
     S = d.P["SE3"] * k
     logg["y"] = [S[d.pos[t], h] if t in d.pos else np.nan for t, h in zip(logg["T"], logg.h)]
-    fr = d.sista - pd.Timedelta(days=13)
+    fr = d.sista - pd.Timedelta(days=29)
     q = logg[(logg["T"] >= fr) & logg.y.notna()]
     kalla = "skarp"
     if q[q.L == 4]["T"].nunique() < 10:
