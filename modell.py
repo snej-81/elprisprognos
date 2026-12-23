@@ -232,17 +232,15 @@ def band(oos, te, andel=.8, dygn=240):
     """Osäkerhetsband: spridningen i tidigare prognosfel vid samma antal dygn framåt och liknande prisnivå."""
     k = oos[oos.y.notna() & (oos["T"] > oos["T"].max() - pd.Timedelta(days=dygn))]
     lo, hi = np.full(len(te), np.nan), np.full(len(te), np.nan)
-    niv = lambda d: np.clip(np.digitize(d.M / d.s, [.45, .8, 1.1]), 0, 3)
-    kn, tn = niv(k), niv(te)
+    kn, tn = (k.M / k.s).to_numpy(), (te.M / te.s).to_numpy()
     r = ((k.y - k.M) / k.s).to_numpy()
     for L in LAG:
-        for q in range(4):
-            i = ((k.L == L).to_numpy() & (kn == q))
-            j = ((te.L == L).to_numpy() & (tn == q))
-            if not j.any():
-                continue
-            v = r[i] if i.sum() > 200 else r[(k.L == L).to_numpy()]
-            lo[j], hi[j] = np.quantile(v, [(1 - andel) / 2, (1 + andel) / 2])
+        i, j = np.where(k.L == L)[0], np.where(te.L == L)[0]
+        i = i[np.argsort(kn[i], kind="stable")]
+        n = min(700, len(i) // 4)                                      # de 2n felen närmast i prisnivå
+        mitt = np.clip(np.searchsorted(kn[i], tn[j]), n, len(i) - n)
+        for x, c in zip(j, mitt):
+            lo[x], hi[x] = np.quantile(r[i[c - n:c + n]], [(1 - andel) / 2, (1 + andel) / 2])
     return te.M.to_numpy() + lo * te.s.to_numpy(), te.M.to_numpy() + hi * te.s.to_numpy()
 
 
