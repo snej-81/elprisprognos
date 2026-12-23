@@ -10,7 +10,7 @@ Resultatet ligger i grenen [`prognos`](../../tree/prognos):
 ## Så fungerar det
 
 1. `hamta.py` hämtar öppna data: väderprognoser för ett trettiotal platser i norra Europa och spotpriser för SE3 och grannområden.
-2. `modell.py` väger ihop tre modeller (två trädmodeller och en linjär). De tränas på väderprognoserna *som de såg ut 1–7 dygn i förväg*, inte på det väder som blev.
+2. `modell.py` väger ihop tre modeller (två trädmodeller och en linjär) efter hur de har träffat de senaste tre veckorna. De tränas på väderprognoserna *som de såg ut 1–7 dygn i förväg*, inte på det väder som blev.
 3. `prognos.py` gör prognosen, sätter spannet efter hur fel modellen har haft tidigare och räknar facit.
 4. `testa.py` är bakåttestet: modellen tränas om var 14:e dag och får gissa på dagar den inte har sett.
 
