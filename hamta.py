@@ -189,7 +189,19 @@ if __name__ == "__main__":
     p = priser()
     t = time.time()
     print("priser", p.shape, p.index.min(), "–", p.index.max(), "saknas:", p.isna().sum().to_dict())
-    n = vader_nu()
+    try:
+        n = vader_nu()
+    except RuntimeError as e:        # tillfälligt avbrott hos vädertjänsten: behåll förra prognosen och försök igen nästa gång
+        print("::warning::", e)
+        (D / "avbrott").write_text("1")
+        raise SystemExit(0)
+    (D / "avbrott").unlink(missing_ok=True)
     print("prognos nu", n.shape, n.index.max(), "saknas:", int(n.isna().sum().sum()), f"{time.time() - t:.0f} s", flush=True)
-    w = vader_historik()
+    try:
+        w = vader_historik()
+    except RuntimeError as e:        # arkivet är inte nödvändigt för dagens prognos om det redan finns
+        if not (D / "vader.parquet").exists():
+            raise
+        print("::warning::", e)
+        w = pd.read_parquet(D / "vader.parquet")
     print("väderhistorik", w.shape, w.index.min(), "–", w.index.max(), "saknas:", round(float(w.isna().mean().mean()), 4))

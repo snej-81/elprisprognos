@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "prognos, test (bakåttest), vikter eller hamta"
+        description: "prognos, test (bakåttest), betyg eller hamta"
         default: prognos
 permissions:
   contents: write
@@ -32,21 +32,29 @@ jobs:
           key: data-${{ github.run_id }}
           restore-keys: data-
       - name: Hämta data
-        if: inputs.lage != 'vikter'
+        if: inputs.lage != 'betyg'
         run: python -u hamta.py
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
-      - name: Prova vikter
-        if: inputs.lage == 'vikter'
-        run: python vikter.py
+      - name: Betyg
+        if: inputs.lage == 'betyg'
+        run: python testa.py betyg
+      - name: Avbrott i vädertjänsten?
+        id: koll
+        run: |
+          if [ ! -f data/avbrott ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch -q --depth 1 origin prognos
+          alder=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+          echo "Ingen ny prognos den här gången. Förra är $((alder / 3600)) timmar gammal."
+          if [ $alder -gt 93600 ]; then echo "::error::Prognosen har stått stilla i mer än ett dygn"; exit 1; fi
       - name: Hämta tidigare logg
-        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
+        if: steps.koll.outputs.ok == '1' && (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: |
           mkdir -p ut
           if git fetch -q --depth 1 origin prognos; then git show FETCH_HEAD:logg.csv > ut/logg.csv; fi
       - name: Gör prognosen
-        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
+        if: steps.koll.outputs.ok == '1' && (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: python prognos.py
       - uses: actions/cache/save@v5
         if: always()
@@ -54,7 +62,7 @@ jobs:
           path: data
           key: data-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Lägg ut resultatet i grenen prognos
-        if: (inputs.lage == 'prognos' || github.event_name == 'schedule')
+        if: steps.koll.outputs.ok == '1' && (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: |
           git config user.name "elprisprognos"
           git config user.email "elprisprognos@users.noreply.github.com"

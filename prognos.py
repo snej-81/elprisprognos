@@ -11,19 +11,28 @@ UT = pathlib.Path("ut")
 UT.mkdir(exist_ok=True)
 
 
+NYCKEL = ["D", "T", "L", "h"]
+
+
 def oos_uppdaterad(X):
-    """Modellens tidigare fel, på dagar den inte tränats på. Byggs på var fjortonde dag."""
+    """Prognoser gjorda utan facit, dag för dag. Skarpa prognoser läggs till efter hand, luckor fylls med bakåttest."""
     fil = m.DATA / "oos.parquet"
-    if not fil.exists():
-        o = m.bakattest(X)
-    else:
-        o = pd.read_parquet(fil)
-        sen = o.D.max()
-        if (X.D.max() - sen).days >= 14:
-            o = pd.concat([o, m.bakattest(X, sen)], ignore_index=True)
-        o = o.drop(columns="y").merge(X[["D", "T", "h", "y"]], on=["D", "T", "h"], how="left")   # nya utfall
-    o["M"] = m.vag(o)
-    o.to_parquet(fil)
+    hela = lambda q: set(q.groupby("D")["T"].nunique().loc[lambda v: v == 6].index)
+    o = pd.read_parquet(fil) if fil.exists() else m.bakattest(X)
+    saknas = sorted(d for d in hela(X) - hela(o) if d > o.D.min())
+    if saknas:
+        o = o[~o.D.isin(saknas)]
+        te = X[X.D.isin(saknas)]
+        o = pd.concat([o, m.trana_och_gissa(X[(X["T"] <= saknas[0]) & X.y.notna()], te, saknas[0])], ignore_index=True)
+        print("fyllde", len(saknas), "dagar i felhistoriken")
+    return o
+
+
+def med_utfall(o, d):
+    """Uppdaterar kolumnen y med de priser som nu är kända."""
+    S = d.P["SE3"]
+    o = o.reset_index(drop=True)
+    o["y"] = [S[d.pos[t], int(h)] if t in d.pos else np.nan for t, h in zip(o["T"], o.h)]
     return o
 
 
@@ -36,6 +45,15 @@ def main():
     if te["T"].nunique() < 6:
         raise SystemExit(f"för få dygn i prognosen: {te['T'].nunique()}")
     o = m.trana_och_gissa(X[X.y.notna()], te, d.sista)
+    # vikterna och bandet räknas på allt som är känt nu, med dagens prognos som sista dag
+    alla = med_utfall(pd.concat([oos[oos.D != utf], o.assign(y=np.nan)], ignore_index=True), d)
+    alla["M"] = m.anpassa(alla)
+    if alla[alla.D == utf].shape[0] and (oos.D == utf).sum() < 144:     # första prognosen för dagen sparas i felhistoriken
+        alla.to_parquet(m.DATA / "oos.parquet")
+    else:
+        med_utfall(oos, d).to_parquet(m.DATA / "oos.parquet")
+    oos = alla[alla.D != utf]
+    o = alla[alla.D == utf].reset_index(drop=True)
     o["lo"], o["hi"] = m.band(oos, o)
     kf = m.DATA / "kurs.json"
     k = (json.loads(kf.read_text()) if kf.exists() else 11.1) / 10       # EUR/MWh -> öre/kWh

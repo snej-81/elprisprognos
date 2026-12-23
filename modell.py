@@ -201,6 +201,33 @@ def vag(o, vikt=None):
     return (o[["A", "B", "C"]].to_numpy("float64") * w).sum(axis=1) / w.sum(axis=1)
 
 
+KOMB = np.array([(i, j, k, 10 - i - j - k) for i in range(11) for j in range(11 - i) for k in range(11 - i - j) if i + j + k >= 5]) / 10
+
+
+def anpassa(o, fonster=21, bland=.5):
+    """Vikter som följer hur A, B, C och timmens veckosnitt har träffat de senaste tre veckorna, hälften-hälften med de fasta.
+
+    För varje utfärdandedag D används bara utfall som var kända då (t.o.m. D+1). Returnerar viktat pris för alla rader i o.
+    """
+    ut = pd.Series(np.nan, o.index)
+    dygn = pd.Timedelta(days=1)
+    for L, x in o.groupby("L"):
+        L = int(L)
+        P = x[["A", "B", "C", "h7"]].to_numpy("float64")
+        w0 = np.append(np.array(VIKT[L], "float64") / sum(VIKT[L]), 0)
+        klar = x.y.notna().to_numpy()
+        e = pd.DataFrame(np.abs(P[klar] @ KOMB.T - x.y.to_numpy()[klar, None])).groupby(x["T"].to_numpy()[klar]).mean()
+        kum = np.vstack([np.zeros(len(KOMB)), e.to_numpy().cumsum(0)])
+        for D, r in x.groupby("D").indices.items():
+            D = pd.Timestamp(D)
+            j, i = e.index.searchsorted(D + dygn, "right"), e.index.searchsorted(D + (1 - fonster) * dygn, "right")
+            w = w0
+            if j - i >= min(20, fonster - 1):
+                w = bland * KOMB[np.argsort(kum[j] - kum[i], kind="stable")[:10]].mean(0) + (1 - bland) * w0
+            ut.loc[x.index[r]] = P[r] @ w
+    return ut
+
+
 def band(oos, te, andel=.8, dygn=240):
     """Osäkerhetsband: spridningen i tidigare prognosfel vid samma antal dygn framåt och liknande prisnivå."""
     k = oos[oos.y.notna() & (oos["T"] > oos["T"].max() - pd.Timedelta(days=dygn))]

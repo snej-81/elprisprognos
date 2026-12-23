@@ -5,10 +5,15 @@ import modell as m
 t = time.time()
 d = m.Data(); X = d.rader(); print("tabell", X.shape, X.D.min().date(), "–", X.D.max().date(), "priser t.o.m.", d.sista.date(), f"{time.time()-t:.0f} s", flush=True)
 start = sys.argv[1] if len(sys.argv) > 1 else "2025-06-01"
-o = m.bakattest(X, start); o.to_parquet(m.DATA / "oos.parquet")
+if start == "betyg":
+    o = pd.read_parquet(m.DATA / "oos.parquet")
+else:
+    o = m.bakattest(X, start)
+    o.to_parquet(m.DATA / "oos.parquet")
+o = o.reset_index(drop=True); o["F"] = m.vag(o); o["M"] = m.anpassa(o)
 pd.set_option("display.width", 200)
-for namn, q in (("allt", o), ("fr.o.m. 15 okt 2025 (som testmodellen)", o[o.D > "2025-10-15"]), ("nov–dec 2026", o[o["T"] >= "2026-11-01"])):
-    print("==", namn); print(m.betyg(q, ["A", "B", "C", "M"]).to_string()); print("billigaste dygnet: exakt, bland de två:", *m.dygnsval(q))
+for namn, q in (("allt", o), ("fr.o.m. 15 okt 2025 (som testmodellen)", o[o.D > "2025-10-15"]), ("nov–dec 2026", o[o["T"] >= "2026-11-01"]), ("senaste 14 dygnen", o[o["T"] >= o["T"][o.y.notna()].max() - pd.Timedelta(days=13)])):
+    print("==", namn); print(m.betyg(q, ["A", "B", "C", "F", "M"]).to_string()); print("billigaste dygnet: exakt, bland de två:", *m.dygnsval(q))
 # bandets träffsäkerhet, månad för månad med bara tidigare fel
 r = []
 for a in pd.date_range("2026-01-01", o["T"].max(), freq="MS"):
