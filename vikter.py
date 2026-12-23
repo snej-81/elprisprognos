@@ -1,23 +1,32 @@
-"""Väljer delmodellernas vikter och golv på bakåttestets fel före 2026 och kontrollerar dem på 2026."""
+"""Provar vikter som anpassas efter hur delmodellerna (och veckosnittet H) har träffat den senaste tiden."""
 import numpy as np, pandas as pd
 import modell as m
-pd.set_option("display.width", 220)
-o = pd.read_parquet(m.DATA / "oos.parquet"); o = o[o.y.notna()].copy()
-q = o[o["T"] >= "2026-12-05"]
-for L in (2, 4, 7):
-    print("== dygnssnitt öre, L =", L); print((q[q.L == L].groupby("T")[["y", "M", "A", "B", "C", "h7", "lvl14"]].mean() * 1.11).round(0).astype(int).T.to_string())
-a, b, c = o["T"] < "2026-01-01", o["T"] >= "2026-01-01", o["T"] >= "2026-11-01"
-def f(p, i, L): return float((o.y - p)[i & (o.L == L)].abs().mean() * 1.11)
-print("golv för C (andel av 14-dygnsnivån) och tak för avvikelse från A")
-for g in (0, .1, .2, .3, .4, .5):
-    r = o.copy(); r["C"] = np.maximum(r.C, g * r.s); p = pd.Series(m.vag(r), r.index)
-    print("golv", g, "| 2025", [round(f(p, a, L), 1) for L in m.LAG], "| 2026", [round(f(p, b, L), 1) for L in m.LAG], "| nov-dec", [round(f(p, c, L), 1) for L in m.LAG])
-for g in (.3, .5, .8):
-    r = o.copy(); r["C"] = r.C.clip(r.A - g * r.s, r.A + g * r.s); r["B"] = r.B.clip(r.A - g * r.s, r.A + g * r.s); p = pd.Series(m.vag(r), r.index)
-    print("nära A", g, "| 2025", [round(f(p, a, L), 1) for L in m.LAG], "| 2026", [round(f(p, b, L), 1) for L in m.LAG], "| nov-dec", [round(f(p, c, L), 1) for L in m.LAG])
-# krympning mot veckosnittet
-for k in (.0, .1, .2, .3):
-    p = pd.Series(m.vag(o), o.index) * (1 - k) + o.h7 * k
-    print("mot veckosnitt", k, "| 2025", [round(f(p, a, L), 1) for L in m.LAG], "| 2026", [round(f(p, b, L), 1) for L in m.LAG], "| nov-dec", [round(f(p, c, L), 1) for L in m.LAG])
-print("skevhet per månad (prognos - utfall, öre):"); o["e"] = (m.vag(o) - o.y) * 1.11
-print(o.pivot_table(index=o["T"].dt.strftime("%Y-%m"), columns="L", values="e").round(0).tail(8).to_string())
+o = pd.read_parquet(m.DATA / "oos.parquet"); o = o[o.y.notna()].sort_values(["L", "D", "h"]).reset_index(drop=True)
+G = np.array([(i, j, k, 10 - i - j - k) for i in range(11) for j in range(11 - i) for k in range(11 - i - j)]) / 10
+G = G[G[:, 3] <= .5]
+per = {}
+for L in m.LAG:
+    x = o[o.L == L]; P = x[["A", "B", "C", "h7"]].to_numpy("float64") @ G.T
+    e = pd.DataFrame(np.abs(P - x.y.to_numpy()[:, None])).groupby(x.D.to_numpy()).mean()      # [dag, kombination]
+    per[L] = (e, x, P)
+def kor(f, bland):
+    ut = {}
+    for L in m.LAG:
+        e, x, P = per[L]; dag = e.index; kum = np.vstack([np.zeros(len(G)), e.to_numpy().cumsum(0)])
+        w0 = np.append(np.array(m.VIKT[L], "float64") / sum(m.VIKT[L]), 0)
+        r = []
+        for i, d in enumerate(dag):
+            j = dag.searchsorted(d + pd.Timedelta(days=1 - L), "right")        # utfall kända t.o.m. D+1
+            a = max(0, dag.searchsorted(d + pd.Timedelta(days=1 - L - f), "right"))
+            if j - a < 20: w = w0
+            else:
+                s = kum[j] - kum[a]; b = G[np.argsort(s)[:10]].mean(0); w = bland * b + (1 - bland) * w0
+            r.append(np.abs(x[x.D == d][["A", "B", "C", "h7"]].to_numpy("float64") @ w - x[x.D == d].y.to_numpy()).mean())
+        ut[L] = pd.Series(r, dag) * 1.11
+    return pd.DataFrame(ut)
+bas = kor(9999, 0)
+def rad(n, d):
+    print(f"{n:22s}", "| 2025", d[d.index < "2025-12-25"].mean().round(1).tolist(), "| 2026", d[d.index >= "2025-12-25"].mean().round(1).tolist(), "| nov-dec", d[d.index >= "2026-10-26"].mean().round(1).tolist(), "| 14 d", d.tail(20).head(14).mean().round(0).tolist(), flush=True)
+rad("fasta", bas)
+for f in (21, 30, 45, 60, 90, 150):
+    for b in (.5, 1): rad(f"anpassade {f} d, {b}", kor(f, b))
