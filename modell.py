@@ -17,7 +17,8 @@ DATA = pathlib.Path("data")
 TZ = "Europe/Stockholm"
 LAG = range(2, 8)
 TIM = np.arange(24)
-# extra uppgifter om kraftsystemet, i grupper som kan slås av och på: kk = kärnkraft, tr = överföring, va = vatten, la = last
+# extra uppgifter om kraftsystemet, i grupper som kan slås av och på: kk = kärnkraft, tr = överföring, va = vatten, la = last,
+# kr = kärnkraften räknas in i Nordens behov efter vind (1 GW kärnkraft = 1 GW vind), mo = priset får bara stiga med behovet och sjunka med vind och sol
 GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "").split(",") if x)
 
 VIND = {
@@ -111,10 +112,14 @@ class Data:
     def _system(self, D, nu):
         """Kraftsystemet som det var känt vid utfärdandet. Ger {namn: (fd [K, 6 måldagar], f7 skillnad mot senaste veckan)}."""
         ut = {}
-        if {"kk", "tr"} & set(GRUPPER):
+        if {"kk", "tr", "kr"} & set(GRUPPER):
             import umm
             tid = [pd.Timestamp.now("UTC")] * len(D) if nu else [d.tz_localize(TZ) + pd.Timedelta(hours=13) for d in D]
-            for k, v in umm.tabeller(list(D), tid).items():
+            tab = umm.tabeller(list(D), tid)
+            if "kr" in GRUPPER:
+                v = tab["kk_SE"] + tab["kk_FI"]
+                ut["_kr"] = (v[:, 10:16], v[:, 10:16] - v[:, 3:10].mean(axis=1, keepdims=True), v[:, 10:16] - v[:, 9:10])
+            for k, v in tab.items():
                 if k[:2] in GRUPPER:
                     bas = v[:, 3:10].mean(axis=1, keepdims=True)              # D-5 … D+1, samma vecka som prisnivån
                     ut[k] = (v[:, 10:16], v[:, 10:16] - bas)                  # D+2 … D+7
@@ -186,7 +191,10 @@ class Data:
                     f |= {q: v, q + "_d": full(vd), q + "_7": full(vd - np.nanmean(fd, axis=0)), q + "_1": full(vd - fd[-1])}
                     if q in ("rN", "rK", "rDE"):
                         f[q + "_t7"] = v - np.nanmean(forr, axis=0)
-                for q, (v, v7) in sys.items():
+                if "_kr" in sys:
+                    n, n7, n1 = (full(x[:, L - 2]) for x in sys["_kr"])
+                    f |= {"rN": f["rN"] - n, "rN_d": f["rN_d"] - n, "rN_7": f["rN_7"] - n7, "rN_t7": f["rN_t7"] - n7, "rN_1": f["rN_1"] - n1}
+                for q, (v, v7) in ((a, b) for a, b in sys.items() if a != "_kr"):
                     f |= {f"x_{q}": full(v[:, L - 2]), f"x_{q}_7": full(v7[:, L - 2])}
                 y = np.where(ok[:, None], S[t], np.nan)
                 df = pd.DataFrame({k: v.ravel() for k, v in f.items()}).astype("float32")
@@ -210,13 +218,20 @@ def _lin(X):
     return pd.concat([Z, X[v]], axis=1).fillna(0)
 
 
+def _mono(fe):
+    """+1: priset får bara stiga med uppgiften, -1: bara sjunka, 0: fritt."""
+    r = lambda c: 1 if c[:2] in ("rN", "rK") else -1 if c[:2] in ("vN", "vK") or c[0] == "w" or c[:2] == "x_" and "kk" in c else 0
+    return [r(c) for c in fe]
+
+
 def trana_och_gissa(tr, te, nu, halv=300):
     """Tränar på tr och gissar te. Returnerar EUR/MWh från de tre modellerna och deras medel."""
     fe = [c for c in tr if c not in ("y", "D", "T", "s")]
+    par = dict(LGB, monotone_constraints=_mono(fe), monotone_constraints_method="intermediate") if "mo" in GRUPPER else LGB
     w = .5 ** ((nu - tr["T"]).dt.days.to_numpy() / halv)
-    a = lgb.train(LGB, lgb.Dataset(tr[fe], tr.y, weight=w), 450).predict(te[fe])
+    a = lgb.train(par, lgb.Dataset(tr[fe], tr.y, weight=w), 450).predict(te[fe])
     mal = ((tr.y - tr.h7) / tr.s).clip(-6, 6)
-    b = te.h7 + te.s * lgb.train(LGB, lgb.Dataset(tr[fe], mal, weight=w * tr.s / tr.s.mean()), 350).predict(te[fe])
+    b = te.h7 + te.s * lgb.train(par, lgb.Dataset(tr[fe], mal, weight=w * tr.s / tr.s.mean()), 350).predict(te[fe])
     Zr, Ze = _lin(tr), _lin(te)
     m, sd = Zr.mean(), Zr.std() + 1e-6
     Zr, Ze = ((Zr - m) / sd).to_numpy("float64"), ((Ze - m) / sd).clip(-5, 5).to_numpy("float64")
