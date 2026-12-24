@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        g: ["la,kr,hu", "la,kr,mo", "kr,mo", "la,va,kr", "la,va,kr,mo"]
+        g: ["kr", "va,kr", "la,kr", "la,va,kr", "la,va,kr,hu"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

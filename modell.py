@@ -141,13 +141,15 @@ class Data:
                 for k in ("mag_se", "mag_no"):                                # veckovärden, publiceras med några dagars fördröjning
                     if k in e:
                         m = e[k].ffill(limit=14)
-                        a = np.array([m.get(d - pd.Timedelta(days=6), np.nan) for d in D]) / 1e6
-                        b = np.array([m.get(d - pd.Timedelta(days=34), np.nan) for d in D]) / 1e6
+                        a = np.array([m.get(d - pd.Timedelta(days=10), np.nan) for d in D]) / 1e6
+                        b = np.array([m.get(d - pd.Timedelta(days=38), np.nan) for d in D]) / 1e6
                         ut["va_" + k] = (platt(a), platt(a - b))
             if "la" in GRUPPER:
                 for k in ("last_se3", "last_de"):
                     if k in e:
-                        v = np.array([[e[k].get(d + pd.Timedelta(days=L), np.nan) for L in LAG] for d in D]) / 1000
+                        # veckoprognosen (mån–sön) läggs ut på fredagen innan: före det är bara innevarande vecka känd
+                        kand = [d + pd.Timedelta(days=6 - d.dayofweek + (7 if d.dayofweek >= 4 else 0)) for d in D]
+                        v = np.array([[e[k].get(d + pd.Timedelta(days=L), np.nan) if d + pd.Timedelta(days=L) <= z else np.nan for L in LAG] for d, z in zip(D, kand)]) / 1000
                         ut["la_" + k] = (v, v - sen(k, -1, 7)[:, None])
         return ut
 
