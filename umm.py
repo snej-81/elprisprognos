@@ -124,12 +124,12 @@ def tabeller(utf, tider):
 
 
 if __name__ == "__main__":
-    d = hamta()
-    print("meddelanden", d.id.nunique(), "rader", len(d), d.pub.min(), "–", d.pub.max())
-    print(d.enhet.value_counts().head(40).to_dict())
-    r = d[(d.enhet == "Ringhals Block3") & (d.pub > "2026-04-01")]
-    print(r[["pub", "ver", "status", "start", "slut", "kvar"]].tail(25).to_string())
+    try:
+        d = hamta()
+        print("meddelanden", d.id.nunique(), "rader", len(d), d.pub.min(), "–", d.pub.max())
+    except Exception as e:                 # utan nya meddelanden används de som redan finns
+        print("::warning::kunde inte hämta marknadsmeddelanden:", type(e).__name__, str(e)[:120])
     nu = pd.Timestamp.now("UTC")
     dag = nu.tz_convert("Europe/Stockholm").tz_localize(None).normalize()
     for k, v in tabeller([dag], [nu]).items():
-        print(k, v.round(2).tolist()[0])
+        print(k, "från i dag:", v.round(2).tolist()[0][8:])

@@ -36,6 +36,19 @@ def med_utfall(o, d):
     return o
 
 
+def orsaker(d):
+    """Det som driver priset, dag för dag från i dag: svensk kärnkraft (GW) och vind i Norden och på kontinenten (andel av full effekt)."""
+    idag = pd.Timestamp.now(m.TZ).tz_localize(None).normalize()
+    dagar = [idag + pd.Timedelta(days=i) for i in range(8)]
+    ut = {"d0": f"{idag:%Y-%m-%d}"}
+    vind = lambda k, g: [round(100 * float(np.nanmean(d.N[k][d.pos[x]])) / sum(g.values())) if x in d.pos else None for x in dagar]
+    ut["vind"], ut["vindK"] = vind("vN", m.GW_N), vind("vK", m.GW_K)
+    if (m.DATA / "umm.parquet").exists():
+        import umm
+        ut["karn"] = [round(float(x), 2) for x in umm.tabeller([idag], [pd.Timestamp.now("UTC")])["kk_SE"][0, 8:16]]
+    return ut
+
+
 def main():
     d = m.Data()
     X = d.rader()
@@ -87,6 +100,7 @@ def main():
     ut = {
         "v": 1, "skapad": pd.Timestamp.now("UTC").strftime("%Y-%m-%dT%H:%MZ"), "kand": f"{d.sista:%Y-%m-%d}", "kurs": round(k * 10, 3),
         "dagar": [{"d": f"{t:%Y-%m-%d}", **{a: x.sort_values("h")[b].round().astype(int).tolist() for a, b in (("p", "Mo"), ("lo", "loo"), ("hi", "hio"))}} for t, x in o.groupby("T")],
+        "orsak": orsaker(d),
         "facit": {"kalla": kalla, "dygn": int(q["T"].nunique()), "fel": {int(a): round(b) for a, b in fel.items()}, "vecka": {int(a): round(b) for a, b in vecka.items()}},
     }
     (UT / "prognos.json").write_text(json.dumps(ut, separators=(",", ":")))

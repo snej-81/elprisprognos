@@ -35,12 +35,14 @@ jobs:
       - name: Hämta data
         if: inputs.lage != 'betyg'
         run: python -u hamta.py
-      - name: Hämta kraftsystemdata
+      - name: Hämta marknadsmeddelanden (kärnkraft och ledningar)
         if: inputs.lage != 'betyg'
-        continue-on-error: true
+        run: python -u umm.py
+      - name: Hämta ENTSO-E (bara för nya jämförelser)
+        if: inputs.lage == 'hamta'
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-        run: python -u umm.py; python -u entsoe_hamta.py ${{ inputs.lage == 'hamta' && '100' || '12' }}
+        run: python -u entsoe_hamta.py 100
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
@@ -86,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        g: ["kr", "va,kr", "la,kr", "la,va,kr", "la,va,kr,hu"]
+        g: ["-", "kr", "kr,tr", "kr,va", "kr,la"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

@@ -17,9 +17,10 @@ DATA = pathlib.Path("data")
 TZ = "Europe/Stockholm"
 LAG = range(2, 8)
 TIM = np.arange(24)
+# Bara kr används skarpt: den var ensam om att förbättra alla horisonter i jämförelsen julen 2026.
 # extra uppgifter om kraftsystemet, i grupper som kan slås av och på: kk = kärnkraft, tr = överföring, va = vatten, la = last,
 # kr = kärnkraften räknas in i Nordens behov efter vind (1 GW kärnkraft = 1 GW vind), mo = priset får bara stiga med behovet och sjunka med vind och sol
-GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "").split(",") if x)
+GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "kr").split(",") if x)
 
 VIND = {
     "wSE12": ["se1_markbygden", "se2_blakliden", "se2_jamtland", "se2_sundsvall"],
@@ -112,7 +113,7 @@ class Data:
     def _system(self, D, nu):
         """Kraftsystemet som det var känt vid utfärdandet. Ger {namn: (fd [K, 6 måldagar], f7 skillnad mot senaste veckan)}."""
         ut = {}
-        if {"kk", "tr", "kr"} & set(GRUPPER):
+        if {"kk", "tr", "kr"} & set(GRUPPER) and (DATA / "umm.parquet").exists():
             import umm
             tid = [pd.Timestamp.now("UTC")] * len(D) if nu else [d.tz_localize(TZ) + pd.Timedelta(hours=13) for d in D]
             tab = umm.tabeller(list(D), tid)
