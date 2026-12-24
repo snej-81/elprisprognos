@@ -3,7 +3,7 @@
 Allt räknas i EUR/MWh. Ett utfärdande görs dag D när priserna är kända t.o.m. K = D+1 och gäller målen T = D+2 … D+7.
 Inga uppgifter används som inte fanns vid utfärdandet: vädret är de prognoser som gällde då, inte det väder som blev.
 """
-import json
+import os
 import pathlib
 import warnings
 
@@ -17,6 +17,8 @@ DATA = pathlib.Path("data")
 TZ = "Europe/Stockholm"
 LAG = range(2, 8)
 TIM = np.arange(24)
+# extra uppgifter om kraftsystemet, i grupper som kan slås av och på: kk = kärnkraft, tr = överföring, va = vatten, la = last
+GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "").split(",") if x)
 
 VIND = {
     "wSE12": ["se1_markbygden", "se2_blakliden", "se2_jamtland", "se2_sundsvall"],
@@ -106,6 +108,44 @@ class Data:
         t[k("rN")] = .4 * grad(t[k("tSE")]) + .1 * grad(t[k("tN")]) + .3 * grad(t[k("tNO")]) + .15 * grad(t[k("tFI")]) - t[k("vN")]
         t[k("rK")] = 1.2 * grad(t[k("tKO")]) - t[k("vK")] - .08 * t[k("rDE")]
 
+    def _system(self, D, nu):
+        """Kraftsystemet som det var känt vid utfärdandet. Ger {namn: (fd [K, 6 måldagar], f7 skillnad mot senaste veckan)}."""
+        ut = {}
+        if {"kk", "tr"} & set(GRUPPER):
+            import umm
+            tid = [pd.Timestamp.now("UTC")] * len(D) if nu else [d.tz_localize(TZ) + pd.Timedelta(hours=13) for d in D]
+            for k, v in umm.tabeller(list(D), tid).items():
+                if k[:2] in GRUPPER:
+                    bas = v[:, 3:10].mean(axis=1, keepdims=True)              # D-5 … D+1, samma vecka som prisnivån
+                    ut[k] = (v[:, 10:16], v[:, 10:16] - bas)                  # D+2 … D+7
+        fil = DATA / "entsoe.parquet"
+        if {"va", "la", "kk"} & set(GRUPPER) and fil.exists():
+            e = pd.read_parquet(fil)
+            e = e.reindex(pd.date_range(e.index.min(), e.index.max()))
+            sen = lambda k, dagar, n: np.array([e[k].reindex(pd.date_range(d - pd.Timedelta(days=dagar + n - 1), d - pd.Timedelta(days=dagar))).mean() for d in D]) / 1000 if k in e else None
+            platt = lambda v: np.repeat(v[:, None], 6, 1)
+            if "kk" in GRUPPER:                                               # verklig produktion i går, fångar upprampning och nedreglering
+                for k in ("karn_se", "karn_fi"):
+                    a = sen(k, 1, 1)
+                    if a is not None:
+                        ut["kk_" + k] = (platt(a), platt(a - sen(k, 1, 7)))
+            if "va" in GRUPPER:
+                a = sen("vatten_se", 1, 1)
+                if a is not None:
+                    ut["va_prod"] = (platt(a), platt(a - sen("vatten_se", 1, 7)))
+                for k in ("mag_se", "mag_no"):                                # veckovärden, publiceras med några dagars fördröjning
+                    if k in e:
+                        m = e[k].ffill(limit=14)
+                        a = np.array([m.get(d - pd.Timedelta(days=6), np.nan) for d in D]) / 1e6
+                        b = np.array([m.get(d - pd.Timedelta(days=34), np.nan) for d in D]) / 1e6
+                        ut["va_" + k] = (platt(a), platt(a - b))
+            if "la" in GRUPPER:
+                for k in ("last_se3", "last_de"):
+                    if k in e:
+                        v = np.array([[e[k].get(d + pd.Timedelta(days=L), np.nan) for L in LAG] for d in D]) / 1000
+                        ut["la_" + k] = (v, v - sen(k, -1, 7)[:, None])
+        return ut
+
     def rader(self, utf=None, nu=False):
         """En rad per (D, T, timme). utf: lista med utfärdandedagar, annars alla. nu=True: senaste väderprognosen för måldagen."""
         S = self.P["SE3"]
@@ -124,6 +164,7 @@ class Data:
                 bas |= {f"{z}_1": dyg(self.P[z][K]), f"{z}_7": dyg(rull(self.P[z], 7)), f"{z}_h7": rull(self.P[z], 7)}
         # vid skarp körning finns inget arkiv för de sista dagarna: fyll med den senaste prognosen
         W = {k: np.where(np.isnan(v), self.N[k[0]], v) for k, v in self.W.items()} if nu else self.W
+        sys = self._system(self.dagar[K - 1], nu)
         delar = []
         with np.errstate(all="ignore"):
             for L in LAG:
@@ -145,6 +186,8 @@ class Data:
                     f |= {q: v, q + "_d": full(vd), q + "_7": full(vd - np.nanmean(fd, axis=0)), q + "_1": full(vd - fd[-1])}
                     if q in ("rN", "rK", "rDE"):
                         f[q + "_t7"] = v - np.nanmean(forr, axis=0)
+                for q, (v, v7) in sys.items():
+                    f |= {f"x_{q}": full(v[:, L - 2]), f"x_{q}_7": full(v7[:, L - 2])}
                 y = np.where(ok[:, None], S[t], np.nan)
                 df = pd.DataFrame({k: v.ravel() for k, v in f.items()}).astype("float32")
                 df["y"] = y.ravel()
@@ -162,7 +205,7 @@ PRIS = ["lvl1", "lvl3", "lvl7", "lvl14", "lvl28", "h1", "h7", "h28", "fv", "span
 
 def _lin(X):
     k = [c for c in PRIS if c in X]
-    v = [c for c in X if c[-2:] in ("_7", "_1") and c[0] in "wtrv" and c not in k] + ["wSE34", "wDK", "wDEn", "rN_t7", "rK_t7", "rDE_t7", "helg", "lor", "helgDE", "sa", "ca"]
+    v = [c for c in X if c[-2:] in ("_7", "_1") and c[0] in "wtrv" and c not in k] + ["wSE34", "wDK", "wDEn", "rN_t7", "rK_t7", "rDE_t7", "helg", "lor", "helgDE", "sa", "ca"] + [c for c in X if c[:2] == "x_" and c[-2:] == "_7"]
     Z = X[k].div(X.s, axis=0).clip(-1, 12)
     return pd.concat([Z, X[v]], axis=1).fillna(0)
 

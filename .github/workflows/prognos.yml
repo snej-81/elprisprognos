@@ -8,15 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       lage:
-        description: "prognos, test (bakåttest), betyg eller hamta"
+        description: "prognos, test (bakåttest), betyg, hamta eller jamfor (en datagrupp i taget)"
         default: prognos
 permissions:
   contents: write
 concurrency:
-  group: elprisprognos-${{ inputs.lage == 'prov' && github.run_id || 'data' }}
+  group: elprisprognos-${{ inputs.lage == 'jamfor' && github.run_id || 'data' }}
   cancel-in-progress: false
 jobs:
   kor:
+    if: inputs.lage != 'jamfor'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -26,25 +27,20 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
-      - name: Prov
-        if: inputs.lage == 'prov'
-        env:
-          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-        run: python -u prov.py
       - uses: actions/cache/restore@v5
         with:
           path: data
           key: data-${{ github.run_id }}
           restore-keys: data-
       - name: Hämta data
-        if: inputs.lage != 'betyg' && inputs.lage != 'prov'
+        if: inputs.lage != 'betyg'
         run: python -u hamta.py
       - name: Hämta kraftsystemdata
-        if: inputs.lage != 'betyg' && inputs.lage != 'prov'
+        if: inputs.lage != 'betyg'
         continue-on-error: true
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-        run: python -u entsoe_hamta.py ${{ inputs.lage == 'hamta' && '100' || '12' }}
+        run: python -u umm.py; python -u entsoe_hamta.py ${{ inputs.lage == 'hamta' && '100' || '12' }}
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
@@ -68,7 +64,7 @@ jobs:
         if: steps.koll.outputs.ok == '1' && (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: python prognos.py
       - uses: actions/cache/save@v5
-        if: always() && inputs.lage != 'prov'
+        if: always()
         with:
           path: data
           key: data-${{ github.run_id }}-${{ github.run_attempt }}
@@ -82,3 +78,28 @@ jobs:
           cp /tmp/ut/prognos.json /tmp/ut/logg.csv .
           git add prognos.json logg.csv
           git commit -qm "Prognos $(date -u +%Y-%m-%dT%H:%MZ)" && git push -q origin prognos
+
+  jamfor:
+    if: inputs.lage == 'jamfor'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        g: ["", "kk", "tr", "va", "la", "kk,tr", "kk,tr,va,la"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - uses: actions/cache/restore@v5
+        with:
+          path: data
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+      - run: python testa.py
+        env:
+          GRUPPER: ${{ matrix.g }}
+          NAMN: jamfor

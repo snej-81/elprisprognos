@@ -1,15 +1,17 @@
 """Bakåttest: hur bra hade prognosen varit? Resultatet sparas och används till osäkerhetsbandet."""
-import sys, time
+import os, sys, time
 import numpy as np, pandas as pd
 import modell as m
 t = time.time()
+NAMN = os.environ.get("NAMN", "")
+print("grupper:", m.GRUPPER or "inga")
 d = m.Data(); X = d.rader(); print("tabell", X.shape, X.D.min().date(), "–", X.D.max().date(), "priser t.o.m.", d.sista.date(), f"{time.time()-t:.0f} s", flush=True)
 start = sys.argv[1] if len(sys.argv) > 1 else "2025-06-01"
 if start == "betyg":
     o = pd.read_parquet(m.DATA / "oos.parquet")
 else:
     o = m.bakattest(X, start)
-    o.to_parquet(m.DATA / "oos.parquet")
+    o.to_parquet(m.DATA / "oos.parquet") if not NAMN else o.to_parquet(f"oos_{NAMN}.parquet")
 o = o.reset_index(drop=True); o["F"] = m.vag(o); o["M"] = m.anpassa(o)
 pd.set_option("display.width", 200)
 for namn, q in (("allt", o), ("fr.o.m. 15 okt 2025 (som testmodellen)", o[o.D > "2025-10-15"]), ("nov–dec 2026", o[o["T"] >= "2026-11-01"]), ("senaste 14 dygnen", o[o["T"] >= o["T"][o.y.notna()].max() - pd.Timedelta(days=13)])):
