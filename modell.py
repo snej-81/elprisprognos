@@ -227,11 +227,14 @@ def _mono(fe):
 def trana_och_gissa(tr, te, nu, halv=300):
     """Tränar på tr och gissar te. Returnerar EUR/MWh från de tre modellerna och deras medel."""
     fe = [c for c in tr if c not in ("y", "D", "T", "s")]
-    par = dict(LGB, monotone_constraints=_mono(fe), monotone_constraints_method="intermediate") if "mo" in GRUPPER else LGB
+    par, skala = dict(LGB), dict(LGB)
+    if {"mo", "hu"} & set(GRUPPER):                     # riktade samband kräver huber i stället för l1
+        extra = dict(monotone_constraints=_mono(fe), monotone_constraints_method="intermediate") if "mo" in GRUPPER else {}
+        par, skala = dict(LGB, objective="huber", alpha=8.0, **extra), dict(LGB, objective="huber", alpha=.12, **extra)
     w = .5 ** ((nu - tr["T"]).dt.days.to_numpy() / halv)
     a = lgb.train(par, lgb.Dataset(tr[fe], tr.y, weight=w), 450).predict(te[fe])
     mal = ((tr.y - tr.h7) / tr.s).clip(-6, 6)
-    b = te.h7 + te.s * lgb.train(par, lgb.Dataset(tr[fe], mal, weight=w * tr.s / tr.s.mean()), 350).predict(te[fe])
+    b = te.h7 + te.s * lgb.train(skala, lgb.Dataset(tr[fe], mal, weight=w * tr.s / tr.s.mean()), 350).predict(te[fe])
     Zr, Ze = _lin(tr), _lin(te)
     m, sd = Zr.mean(), Zr.std() + 1e-6
     Zr, Ze = ((Zr - m) / sd).to_numpy("float64"), ((Ze - m) / sd).clip(-5, 5).to_numpy("float64")
