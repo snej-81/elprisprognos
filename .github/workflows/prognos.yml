@@ -26,13 +26,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
+      - name: Prov
+        if: inputs.lage == 'prov'
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: pip install -q entsoe-py && python -u prov.py
       - uses: actions/cache/restore@v5
         with:
           path: data
           key: data-${{ github.run_id }}
           restore-keys: data-
       - name: Hämta data
-        if: inputs.lage != 'betyg'
+        if: inputs.lage != 'betyg' && inputs.lage != 'prov'
         run: python -u hamta.py
       - name: Bakåttest
         if: inputs.lage == 'test'
@@ -57,7 +62,7 @@ jobs:
         if: steps.koll.outputs.ok == '1' && (inputs.lage == 'prognos' || github.event_name == 'schedule')
         run: python prognos.py
       - uses: actions/cache/save@v5
-        if: always()
+        if: always() && inputs.lage != 'prov'
         with:
           path: data
           key: data-${{ github.run_id }}-${{ github.run_attempt }}
