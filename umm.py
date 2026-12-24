@@ -129,6 +129,8 @@ if __name__ == "__main__":
         print("meddelanden", d.id.nunique(), "rader", len(d), d.pub.min(), "–", d.pub.max())
     except Exception as e:                 # utan nya meddelanden används de som redan finns
         print("::warning::kunde inte hämta marknadsmeddelanden:", type(e).__name__, str(e)[:120])
+    if not (D / "umm.parquet").exists():
+        raise SystemExit(0)
     nu = pd.Timestamp.now("UTC")
     dag = nu.tz_convert("Europe/Stockholm").tz_localize(None).normalize()
     for k, v in tabeller([dag], [nu]).items():
