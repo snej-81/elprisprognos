@@ -30,7 +30,7 @@ jobs:
         if: inputs.lage == 'prov'
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-        run: pip install -q entsoe-py && python -u prov.py
+        run: python -u prov.py
       - uses: actions/cache/restore@v5
         with:
           path: data
@@ -39,6 +39,12 @@ jobs:
       - name: Hämta data
         if: inputs.lage != 'betyg' && inputs.lage != 'prov'
         run: python -u hamta.py
+      - name: Hämta kraftsystemdata
+        if: inputs.lage != 'betyg' && inputs.lage != 'prov'
+        continue-on-error: true
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: python -u entsoe_hamta.py ${{ inputs.lage == 'hamta' && '100' || '12' }}
       - name: Bakåttest
         if: inputs.lage == 'test'
         run: python testa.py
