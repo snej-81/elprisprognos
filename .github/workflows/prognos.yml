@@ -88,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        g: ["-", "kr", "kr,tr", "kr,va", "kr,la"]
+        g: ["kr,ka", "kr,ka,ga"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -101,6 +101,7 @@ jobs:
           path: data
           key: data-${{ github.run_id }}
           restore-keys: data-
+      - run: python -c "import hamta; g = hamta.gas(); print(len(g), g.index.min(), g.index.max())"
       - run: python testa.py
         env:
           GRUPPER: ${{ matrix.g }}

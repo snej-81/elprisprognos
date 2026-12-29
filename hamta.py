@@ -184,8 +184,23 @@ def priser():
     return p
 
 
+def gas():
+    """Gaspriset på kontinenten, EUR/MWh per gasdygn (EEX spotindex, ur Energinets öppna data)."""
+    q = urllib.parse.urlencode({"start": "2023-10-01", "columns": "GasDay,EEXSpotIndexEUR_MWh", "limit": 0})
+    r = pd.DataFrame(get(f"https://api.energidataservice.dk/dataset/GasDailyBalancingPrice?{q}", 4)["records"])
+    g = pd.Series(pd.to_numeric(r["EEXSpotIndexEUR_MWh"]).to_numpy(), pd.to_datetime(r["GasDay"]).dt.normalize(), name="gas").dropna()
+    g = g[~g.index.duplicated()].sort_index().to_frame()
+    g.to_parquet(D / "gas.parquet")
+    return g
+
+
 if __name__ == "__main__":
     D.mkdir(exist_ok=True)
+    try:
+        g = gas()
+        print("gas", len(g), g.index.min().date(), "–", g.index.max().date(), g.gas.tail(5).round(1).tolist())
+    except Exception as e:           # gasen är inte nödvändig: förra filen används
+        print("::warning::kunde inte hämta gaspriset:", type(e).__name__, str(e)[:120])
     p = priser()
     t = time.time()
     print("priser", p.shape, p.index.min(), "–", p.index.max(), "saknas:", p.isna().sum().to_dict())

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 import modell as m
+import veckan
 
 UT = pathlib.Path("ut")
 UT.mkdir(exist_ok=True)
@@ -57,7 +58,10 @@ def main():
     te = d.rader([utf], nu=True)
     if te["T"].nunique() < 6:
         raise SystemExit(f"för få dygn i prognosen: {te['T'].nunique()}")
-    o = m.trana_och_gissa(X[X.y.notna()], te, d.sista)
+    # samma dagar en gång till med senaste veckans vind, temperatur osv.: skillnaden visar vad som driver priset (veckan.py)
+    saker = list(d.UTAN)
+    o = m.trana_och_gissa(X[X.y.notna()], pd.concat([te] + [d.utan(s, utf).rader([utf], nu=True) for s in saker], ignore_index=True), d.sista)
+    o, bytt = o.iloc[:len(te)], o.iloc[len(te):]
     # vikterna och bandet räknas på allt som är känt nu, med dagens prognos som sista dag
     alla = med_utfall(pd.concat([oos[oos.D != utf], o.assign(y=np.nan)], ignore_index=True), d)
     alla["M"] = m.anpassa(alla)
@@ -103,7 +107,15 @@ def main():
         "orsak": orsaker(d),
         "facit": {"kalla": kalla, "dygn": int(q["T"].nunique()), "fel": {int(a): round(b) for a, b in fel.items()}, "vecka": {int(a): round(b) for a, b in vecka.items()}},
     }
-    (UT / "prognos.json").write_text(json.dumps(ut, separators=(",", ":")))
+    try:                                     # texten är en bonus: går något fel där ska prognosen ändå ut
+        b = pd.concat([alla.drop(columns="M"), bytt.assign(y=np.nan)], ignore_index=True)
+        b = b.assign(M=m.anpassa(b)).iloc[len(alla):]
+        dygn = lambda x: x.groupby("T").M.mean().to_numpy() * k
+        ut["vecka"] = veckan.text(d, o, {s: dygn(o) - dygn(b.iloc[i * len(te):(i + 1) * len(te)]) for i, s in enumerate(saker)}, k, oos, logg)
+        print(json.dumps(ut["vecka"], ensure_ascii=False, indent=1))
+    except Exception as e:
+        print("::warning::veckotexten kunde inte skrivas:", type(e).__name__, str(e)[:200])
+    (UT / "prognos.json").write_text(json.dumps(ut, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print(pd.DataFrame({"T": o["T"], "p": o.Mo, "lo": o.loo, "hi": o.hio, "A": o.A * k, "B": o.B * k, "C": o.C * k}).groupby("T").mean().round(0).to_string())
     print(json.dumps(ut["facit"]))
 

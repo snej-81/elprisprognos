@@ -3,6 +3,7 @@
 Allt räknas i EUR/MWh. Ett utfärdande görs dag D när priserna är kända t.o.m. K = D+1 och gäller målen T = D+2 … D+7.
 Inga uppgifter används som inte fanns vid utfärdandet: vädret är de prognoser som gällde då, inte det väder som blev.
 """
+import copy
 import os
 import pathlib
 import warnings
@@ -17,10 +18,10 @@ DATA = pathlib.Path("data")
 TZ = "Europe/Stockholm"
 LAG = range(2, 8)
 TIM = np.arange(24)
-# Bara kr används skarpt: den var ensam om att förbättra alla horisonter i jämförelsen julen 2026.
+# kr och ka används skarpt: de var ensamma om att förbättra alla horisonter i jämförelserna julen 2026.
 # extra uppgifter om kraftsystemet, i grupper som kan slås av och på: kk = kärnkraft, tr = överföring, va = vatten, la = last,
-# kr = kärnkraften räknas in i Nordens behov efter vind (1 GW kärnkraft = 1 GW vind), mo = priset får bara stiga med behovet och sjunka med vind och sol
-GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "kr").split(",") if x)
+# ga = gaspriset på kontinenten, ka = förbrukningen följer kalendern (GW räknas in i rN och rK), ra = reaktorer går upp i effekt under två dygn efter ett helt stopp, kr = kärnkraften räknas in i Nordens behov efter vind (1 GW kärnkraft = 1 GW vind), mo = priset får bara stiga med behovet och sjunka med vind och sol
+GRUPPER = tuple(x for x in os.environ.get("GRUPPER", "kr,ka").split(",") if x)
 
 VIND = {
     "wSE12": ["se1_markbygden", "se2_blakliden", "se2_jamtland", "se2_sundsvall"],
@@ -68,6 +69,34 @@ def helgdagar(ar):
     return se, de
 
 
+KALVIKT = 2          # 0–4 provat i bakåttestet: felet sjönk på alla horisonter upp till 2 och ökade sedan igen
+
+
+def kalender(dagar, se, de):
+    """Ungefär hur mycket lägre förbrukningen är än en vanlig vardag, GW per timme: helger, helgdagar, mellandagar och industrisemester.
+
+    Fasta tal efter hur lasten brukar se ut, gånger KALVIKT. Ger {Norden: [dag, timme], kontinenten: [dag, timme]}."""
+    n, k = [], []
+    for t in dagar:
+        v, md = t.dayofweek, (t.month, t.day)
+        a, b = (0, 0, 0, 0, 0, -3.0, -3.6)[v], (0, 0, 0, 0, 0, -8.0, -13.0)[v]
+        if (12, 27) <= md <= (12, 30):
+            a, b = min(a - 1, -2.5), min(b - 1, -7.0)
+        elif (1, 2) <= md <= (1, 5):
+            a, b = min(a - .5, -1.2), min(b - .5, -4.0)
+        elif md == (12, 23):
+            a, b = min(a, -1.0), min(b, -3.0)
+        elif t.month == 7 and 28 <= t.isocalendar().week <= 31:
+            a = min(a - .5, -2.5)
+        if t in se:
+            a = min(a, -3.0 if md == (12, 31) else -4.2)
+        if t in de or md in ((12, 24), (12, 31)):
+            b = min(b, -13.0 if t in de else -8.0)
+        n.append(a), k.append(b)
+    p = np.where((TIM >= 6) & (TIM < 20), 1.35, .51) * KALVIKT
+    return {"rN": np.outer(n, p), "rK": np.outer(k, p)}
+
+
 def dygnstabell(s, dagar):
     """Serie i UTC -> [dag, timme] i svensk tid. Sommartidens saknade timme fylls från grannarna."""
     i = s.index.tz_convert(TZ)
@@ -77,6 +106,8 @@ def dygnstabell(s, dagar):
 
 
 class Data:
+    bytt = None
+
     def __init__(self):
         p = pd.read_parquet(DATA / "priser.parquet")
         w = pd.read_parquet(DATA / "vader.parquet")
@@ -101,6 +132,7 @@ class Data:
         self.sista = self.dagar[np.where(kanda)[0].max()]
         ar = range(self.dagar[0].year, self.dagar[-1].year + 1)
         self.se, self.de = helgdagar(ar)
+        self.kal = kalender(self.dagar, self.se, self.de)
 
     @staticmethod
     def _index(t, k):
@@ -110,20 +142,43 @@ class Data:
         t[k("rN")] = .4 * grad(t[k("tSE")]) + .1 * grad(t[k("tN")]) + .3 * grad(t[k("tNO")]) + .15 * grad(t[k("tFI")]) - t[k("vN")]
         t[k("rK")] = 1.2 * grad(t[k("tKO")]) - t[k("vK")] - .08 * t[k("rDE")]
 
+    # Det som kan bytas mot hur det var senaste veckan, för att se hur mycket det påverkar priset
+    UTAN = {"vind": list(GW_N) + list(GW_K), "temp": list(TEMP), "karn": [], "kalender": []}
+
+    def utan(self, vad, D):
+        """Kopia där en sak i dagens prognos är utbytt mot senaste veckans läge (kalender: en vanlig onsdag). Används bara med nu=True."""
+        c = copy.copy(self)
+        c.N, c.bytt = dict(self.N), vad
+        K = self.pos[D] + 1
+        fyll = lambda n, a, i: np.where(np.isnan(self.W[n, a][i]), self.N[n][i], self.W[n, a][i])
+        for n in self.UTAN[vad]:
+            c.N[n] = self.N[n].copy()
+            c.N[n][K + 1:K + 7] = np.nanmean(np.stack([fyll(n, 1, K - i) for i in range(1, 7)] + [fyll(n, 2, K)]), axis=0)
+        self._index(c.N, lambda k: k)
+        return c
+
     def _system(self, D, nu):
         """Kraftsystemet som det var känt vid utfärdandet. Ger {namn: (fd [K, 6 måldagar], f7 skillnad mot senaste veckan)}."""
         ut = {}
         if {"kk", "tr", "kr"} & set(GRUPPER) and (DATA / "umm.parquet").exists():
             import umm
             tid = [pd.Timestamp.now("UTC")] * len(D) if nu else [d.tz_localize(TZ) + pd.Timedelta(hours=13) for d in D]
-            tab = umm.tabeller(list(D), tid)
+            tab = umm.tabeller(list(D), tid, 48 if "ra" in GRUPPER else 0)
             if "kr" in GRUPPER:
                 v = tab["kk_SE"] + tab["kk_FI"]
+                if self.bytt == "karn":
+                    v = np.concatenate([v[:, :10], np.repeat(v[:, 3:10].mean(axis=1, keepdims=True), v.shape[1] - 10, 1)], axis=1)
                 ut["_kr"] = (v[:, 10:16], v[:, 10:16] - v[:, 3:10].mean(axis=1, keepdims=True), v[:, 10:16] - v[:, 9:10])
             for k, v in tab.items():
                 if k[:2] in GRUPPER:
                     bas = v[:, 3:10].mean(axis=1, keepdims=True)              # D-5 … D+1, samma vecka som prisnivån
                     ut[k] = (v[:, 10:16], v[:, 10:16] - bas)                  # D+2 … D+7
+        if "ga" in GRUPPER and (DATA / "gas.parquet").exists():               # gaspriset t.o.m. gasdygnet före utfärdandet
+            g = pd.read_parquet(DATA / "gas.parquet").gas
+            g = g.reindex(pd.date_range(g.index.min(), max(g.index.max(), D.max()))).ffill(limit=6)
+            n1, n7 = g.shift(1), g.rolling(7, min_periods=4).mean().shift(2)
+            a, b = n1.reindex(D).to_numpy("float64"), n7.reindex(D).to_numpy("float64")
+            ut["ga"] = (np.repeat(a[:, None], 6, 1), np.repeat((a - b)[:, None], 6, 1))
         fil = DATA / "entsoe.parquet"
         if {"va", "la", "kk"} & set(GRUPPER) and fil.exists():
             e = pd.read_parquet(fil)
@@ -184,6 +239,8 @@ class Data:
                 dag = self.dagar[t]
                 f |= {"dag": full(dag.dayofweek), "helg": full([(x in self.se) or x.dayofweek == 6 for x in dag]), "lor": full(dag.dayofweek == 5),
                       "helgDE": full([x in self.de for x in dag]), "sa": full(np.sin(2 * np.pi * dag.dayofyear / 365)), "ca": full(np.cos(2 * np.pi * dag.dayofyear / 365))}
+                if self.bytt == "kalender":
+                    f |= {"dag": full(np.full(len(K), 2)), "helg": full(np.zeros(len(K))), "lor": full(np.zeros(len(K))), "helgDE": full(np.zeros(len(K)))}
                 f["fv"] = S[t - 7]
                 alder = np.minimum(np.where(TIM <= 13, L, L + 1), 7)
                 for q in self.namn:
@@ -197,6 +254,12 @@ class Data:
                 if "_kr" in sys:
                     n, n7, n1 = (full(x[:, L - 2]) for x in sys["_kr"])
                     f |= {"rN": f["rN"] - n, "rN_d": f["rN_d"] - n, "rN_7": f["rN_7"] - n7, "rN_t7": f["rN_t7"] - n7, "rN_1": f["rN_1"] - n1}
+                if "ka" in GRUPPER:
+                    for q, kv in self.kal.items():
+                        v = np.zeros((len(K), 24)) if self.bytt == "kalender" else kv[t]
+                        forr = np.stack([kv[K - i] for i in range(7)])                              # [7, K, 24], i dag och bakåt
+                        f |= {q: f[q] + v, q + "_d": f[q + "_d"] + full(v.mean(1)), q + "_7": f[q + "_7"] + full(v.mean(1) - forr.mean((0, 2))),
+                              q + "_t7": f[q + "_t7"] + v - forr.mean(0), q + "_1": f[q + "_1"] + full(v.mean(1) - forr[0].mean(1))}
                 for q, (v, v7) in ((a, b) for a, b in sys.items() if a != "_kr"):
                     f |= {f"x_{q}": full(v[:, L - 2]), f"x_{q}_7": full(v7[:, L - 2])}
                 y = np.where(ok[:, None], S[t], np.nan)

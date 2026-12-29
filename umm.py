@@ -81,8 +81,10 @@ def hamta():
     return d
 
 
-def tillganglig(d, enhet, max_mw, utf, dagar, tider, fram=8, bak=8):
-    """[utfärdande, dag -bak…+fram] tillgänglig effekt i medeltal per svenskt dygn, enligt det som var publicerat vid utfärdandet."""
+def tillganglig(d, enhet, max_mw, utf, dagar, tider, fram=8, bak=8, upp=0):
+    """[utfärdande, dag -bak…+fram] tillgänglig effekt i medeltal per svenskt dygn, enligt det som var publicerat vid utfärdandet.
+
+    upp: timmar från att en reaktor kopplas in efter ett helt stopp till full effekt (meddelandena säger oftast 20–100, i mitten runt 48)."""
     q = d[d.enhet == enhet]
     n = bak + fram + 1
     ut = np.full((len(utf), n), float(max_mw))
@@ -97,7 +99,7 @@ def tillganglig(d, enhet, max_mw, utf, dagar, tider, fram=8, bak=8):
         t0 = (D0 - pd.Timedelta(days=bak)).tz_localize("Europe/Stockholm").tz_convert("UTC").tz_localize(None)
         t0 = np.datetime64(t0, "m").astype("int64") / 60
         ti = np.datetime64(t.tz_convert("UTC").tz_localize(None), "m").astype("int64") / 60
-        s = np.where((pub <= ti) & (b > t0) & (a < t0 + n * 24))[0]
+        s = np.where((pub <= ti) & (b > t0 - upp) & (a < t0 + n * 24))[0]
         if not len(s):
             continue
         # senaste versionen av varje meddelande: även versioner som flyttat stoppet utanför fönstret räknas
@@ -109,18 +111,21 @@ def tillganglig(d, enhet, max_mw, utf, dagar, tider, fram=8, bak=8):
         x = np.full(n * 24, float(max_mw))
         for r in s:
             if st[r] == 1 and sen[kod[r]] == ver[r] and np.isfinite(kv[r]):
-                p0, p1 = max(0, int(round(a[r] - t0))), min(n * 24, int(round(b[r] - t0)))
+                p0, p1 = max(0, int(round(a[r] - t0))), max(0, min(n * 24, int(round(b[r] - t0))))
                 x[p0:p1] = np.minimum(x[p0:p1], kv[r])
+                if upp and kv[r] < .1 * max_mw and b[r] - a[r] >= 24:
+                    z = np.arange(p1, min(n * 24, int(b[r] - t0) + upp + 1))
+                    x[z] = np.minimum(x[z], np.clip((z + .5 - (b[r] - t0)) / upp, 0, 1) * max_mw)
         ut[i] = x.reshape(n, 24).mean(axis=1)
     return ut
 
 
-def tabeller(utf, tider):
+def tabeller(utf, tider, upp=0):
     """Samlade tabeller i GW: kärnkraft SE/FI och överföring norrifrån, söderut, ut ur och in till södra Sverige."""
     d = pd.read_parquet(D / "umm.parquet")
     g = {f"kk_{l}": {k: v for k, v in e.items()} for l, e in KARN.items()}
     g |= {f"tr_{l}": {f"{a}>{b}": v for (a, b), v in e.items()} for l, e in LED.items()}
-    return {k: sum(tillganglig(d, e, mw, utf, None, tider) for e, mw in v.items()) / 1000 for k, v in g.items()}
+    return {k: sum(tillganglig(d, e, mw, utf, None, tider, upp=upp if k[:2] == "kk" else 0) for e, mw in v.items()) / 1000 for k, v in g.items()}
 
 
 if __name__ == "__main__":
