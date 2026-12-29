@@ -208,10 +208,14 @@ if __name__ == "__main__":
     print("priser", p.shape, p.index.min(), "–", p.index.max(), "saknas:", p.isna().sum().to_dict())
     try:
         n = vader_nu()
-    except RuntimeError as e:        # tillfälligt avbrott hos vädertjänsten: behåll förra prognosen och försök igen nästa gång
-        print("::warning::", e)
-        (D / "avbrott").write_text("1")
-        raise SystemExit(0)
+    except RuntimeError as e:        # tillfälligt avbrott hos vädertjänsten: väder från samma halvdygn duger, annars försök igen nästa gång
+        fil = D / "vader_nu.parquet"
+        alder = (time.time() - fil.stat().st_mtime) / 3600 if fil.exists() else 99
+        print(f"::warning::{e} (förra väderprognosen är {alder:.1f} timmar gammal)")
+        if alder > 12:
+            (D / "avbrott").write_text("1")
+            raise SystemExit(0)
+        n = pd.read_parquet(fil)
     (D / "avbrott").unlink(missing_ok=True)
     print("prognos nu", n.shape, n.index.max(), "saknas:", int(n.isna().sum().sum()), f"{time.time() - t:.0f} s", flush=True)
     try:
