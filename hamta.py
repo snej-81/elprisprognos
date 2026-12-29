@@ -49,6 +49,8 @@ def get(url, forsok=12):
             txt = e.read()[:300].decode("utf8", "replace")
             if e.code == 404:
                 return None
+            if e.code == 429 and "aily" in txt:      # dagsgränsen gäller GitHubs dator, som många delar: nästa körning hamnar på en annan
+                raise RuntimeError(f"dagsgränsen är nådd: {url[:60]}")
             if e.code == 429:
                 vanta = 900 if "ourly" in txt else 65
             elif e.code < 500:
