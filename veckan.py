@@ -187,7 +187,9 @@ def om_karn(nu, T, karn, e, full=6.94):
         if r in lange:
             continue
         if r["start"] > nu:
-            x = f"{r['namn']} {'stannar' if still(r) else 'går ner i effekt'} {datum(r['start'], False)} och väntas tillbaka {datum(r['slut'])}."
+            samma = datum(r["start"], False) == datum(r["slut"], False)
+            ater = ("samma kväll" if r["slut"].tz_convert(m.TZ).hour >= 18 else "samma dag") if samma else datum(r["slut"])
+            x = f"{r['namn']} {'stannar' if still(r) else 'går ner i effekt'} {datum(r['start'], False)} {'men' if samma else 'och'} väntas tillbaka {ater}."
         elif still(r):
             x = f"{r['namn']} står still och väntas tillbaka {datum(r['slut'])}" + (", sedan tar det två till tre dygn att nå full effekt." if r["slut"] - r["start"] >= DYGN else ".")
         else:
